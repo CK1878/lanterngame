@@ -1,0 +1,745 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#121024" />
+  <title>Glowing Lantern Drift — Calming Sensory Space</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #121024;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: #f4e8d8;
+      touch-action: none;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: pointer;
+    }
+
+    .hud {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      right: 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+      z-index: 10;
+    }
+
+    .pill-group {
+      display: flex;
+      gap: 8px;
+      pointer-events: auto;
+    }
+
+    .counter-pill {
+      background: rgba(24, 20, 44, 0.72);
+      border: 1px solid rgba(255, 210, 145, 0.25);
+      color: #f7dfc0;
+      padding: 8px 14px;
+      border-radius: 999px;
+      font-size: 0.85rem;
+      letter-spacing: 0.03em;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+    }
+
+    button {
+      background: rgba(24, 20, 44, 0.74);
+      border: 1px solid rgba(255, 210, 145, 0.26);
+      color: #f5e6d3;
+      padding: 8px 14px;
+      border-radius: 999px;
+      font-size: 0.85rem;
+      letter-spacing: 0.02em;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      cursor: pointer;
+      transition: background 0.2s ease, border-color 0.2s ease, transform 0.1s ease;
+    }
+
+    button:active {
+      transform: scale(0.95);
+    }
+
+    button.active {
+      background: rgba(214, 148, 78, 0.34);
+      border-color: rgba(255, 214, 148, 0.62);
+      color: #ffffff;
+    }
+
+    .hint {
+      position: fixed;
+      bottom: 26px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 0.9rem;
+      color: rgba(247, 226, 198, 0.72);
+      letter-spacing: 0.03em;
+      pointer-events: none;
+      text-align: center;
+      transition: opacity 1.2s ease;
+      white-space: nowrap;
+    }
+
+    .hint.hidden {
+      opacity: 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div class="pill-group">
+      <div class="counter-pill" id="lightCounter">Sparks: 0</div>
+    </div>
+    <div class="pill-group">
+      <button id="breezeToggle" aria-pressed="false">Night Breeze: Off</button>
+      <button id="soundToggle" class="active" aria-pressed="true">Sound: On</button>
+      <button id="skyBtn">Sky Mood</button>
+    </div>
+  </div>
+
+  <div id="hint" class="hint">Hold screen or Space to lift • Release to glide</div>
+  <canvas id="sky"></canvas>
+
+  <script>
+    (() => {
+      const canvas = document.getElementById('sky');
+      const ctx = canvas.getContext('2d');
+      const lightCounterEl = document.getElementById('lightCounter');
+      const breezeToggle = document.getElementById('breezeToggle');
+      const soundToggle = document.getElementById('soundToggle');
+      const skyBtn = document.getElementById('skyBtn');
+      const hintEl = document.getElementById('hint');
+
+      // --- State ---
+      let width = 0;
+      let height = 0;
+      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      let soundEnabled = true;
+      let breezeEnabled = false;
+      let isHolding = false;
+      let hasInteracted = false;
+      let sparksCollected = 0;
+
+      // Sky colour palettes so users can switch atmosphere
+      const SKY_THEMES = [
+        {
+          name: 'Twilight Amber',
+          top: '#121026',
+          mid: '#261c3b',
+          horizon: '#4a2c3d',
+          hillFar: '#1a152e',
+          hillMid: '#131024',
+          hillNear: '#0b0917',
+          lanternCore: '#fff7df',
+          lanternMid: '#ffb85c',
+          lanternGlow: '255, 182, 92'
+        },
+        {
+          name: 'Aurora Pine',
+          top: '#0b1922',
+          mid: '#142d38',
+          horizon: '#22484d',
+          hillFar: '#0f242c',
+          hillMid: '#0b1b22',
+          hillNear: '#071117',
+          lanternCore: '#f2fff8',
+          lanternMid: '#8ae8c4',
+          lanternGlow: '138, 232, 196'
+        },
+        {
+          name: 'Dusk Rose',
+          top: '#1a1226',
+          mid: '#351f3b',
+          horizon: '#5c3344',
+          hillFar: '#24152b',
+          hillMid: '#180f1f',
+          hillNear: '#0e0814',
+          lanternCore: '#fff3f0',
+          lanternMid: '#f59eb0',
+          lanternGlow: '245, 158, 176'
+        }
+      ];
+      let skyThemeIdx = 0;
+
+      // Lantern physics state (gentle, forgiving float)
+      const lantern = {
+        x: 0,
+        y: 0,
+        vy: 0,
+        tilt: 0,
+        swayPhase: 0,
+        boostGlow: 0
+      };
+
+      const stars = [];
+      const lightOrbs = [];
+      const trailParticles = [];
+      const burstParticles = [];
+      const wisps = [];
+
+      // Warm harp/celesta pentatonic notes
+      const NOTES = [293.66, 329.63, 392.00, 440.00, 523.25, 587.33, 659.25, 783.99];
+      let noteStep = 0;
+
+      // --- Web Audio Engine ---
+      let audioCtx = null;
+      let breezeGainNode = null;
+
+      function initAudio() {
+        if (!audioCtx) {
+          const AudioContext = window.AudioContext || window.webkitAudioContext;
+          audioCtx = new AudioContext();
+        }
+        if (audioCtx.state === 'suspended') {
+          audioCtx.resume();
+        }
+      }
+
+      function playCollectNote() {
+        if (!soundEnabled) return;
+        initAudio();
+        if (!audioCtx) return;
+
+        const now = audioCtx.currentTime;
+        const freq = NOTES[noteStep % NOTES.length];
+        noteStep++;
+
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now);
+
+        const shimmer = audioCtx.createOscillator();
+        const shimmerGain = audioCtx.createGain();
+        shimmer.type = 'triangle';
+        shimmer.frequency.setValueAtTime(freq * 1.5, now); // Soft fifth harmonic
+
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(0.075, now + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 2.0);
+
+        shimmerGain.gain.setValueAtTime(0.0001, now);
+        shimmerGain.gain.exponentialRampToValueAtTime(0.018, now + 0.04);
+        shimmerGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.2);
+
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        shimmer.connect(shimmerGain);
+        shimmerGain.connect(audioCtx.destination);
+
+        osc.start(now);
+        shimmer.start(now);
+        osc.stop(now + 2.1);
+        shimmer.stop(now + 1.3);
+      }
+
+      function setupBreezeAudio() {
+        initAudio();
+        if (!audioCtx || breezeGainNode) return;
+
+        const bufferSize = audioCtx.sampleRate * 3;
+        const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+        const output = buffer.getChannelData(0);
+        let lastOut = 0;
+
+        for (let i = 0; i < bufferSize; i++) {
+          const white = Math.random() * 2 - 1;
+          output[i] = (lastOut + 0.02 * white) / 1.02;
+          lastOut = output[i];
+          output[i] *= 0.28;
+        }
+
+        const source = audioCtx.createBufferSource();
+        source.buffer = buffer;
+        source.loop = true;
+
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.value = 340;
+        filter.Q.value = 1.4;
+
+        breezeGainNode = audioCtx.createGain();
+        breezeGainNode.gain.value = 0.0001;
+
+        source.connect(filter);
+        filter.connect(breezeGainNode);
+        breezeGainNode.connect(audioCtx.destination);
+        source.start();
+      }
+
+      function updateBreezeAudio() {
+        if (!soundEnabled || !breezeEnabled) {
+          if (breezeGainNode && audioCtx) {
+            breezeGainNode.gain.setTargetAtTime(0.0001, audioCtx.currentTime, 0.5);
+          }
+          return;
+        }
+        setupBreezeAudio();
+        if (breezeGainNode && audioCtx) {
+          breezeGainNode.gain.setTargetAtTime(0.14, audioCtx.currentTime, 0.7);
+        }
+      }
+
+      function triggerHaptic(ms = 10) {
+        if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+          try {
+            navigator.vibrate(ms);
+          } catch (_) {}
+        }
+      }
+
+      // --- Resize & World Setup ---
+      function resize() {
+        width = window.innerWidth;
+        height = window.innerHeight;
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        lantern.x = Math.min(width * 0.28, 170);
+        if (lantern.y === 0) {
+          lantern.y = height * 0.48;
+        } else {
+          lantern.y = Math.min(height - 90, Math.max(70, lantern.y));
+        }
+
+        initStars();
+      }
+
+      function initStars() {
+        stars.length = 0;
+        const count = Math.min(90, Math.floor((width * height) / 9000));
+        for (let i = 0; i < count; i++) {
+          stars.push({
+            x: Math.random() * width,
+            y: Math.random() * height * 0.72,
+            size: 0.7 + Math.random() * 1.5,
+            phase: Math.random() * Math.PI * 2,
+            speed: 0.12 + Math.random() * 0.25
+          });
+        }
+      }
+
+      function spawnOrb(initialX = width + 40) {
+        const minY = height * 0.16;
+        const maxY = height * 0.74;
+        const orbColors = [
+          '255, 214, 130',
+          '168, 238, 208',
+          '248, 184, 206',
+          '188, 214, 255'
+        ];
+        lightOrbs.push({
+          x: initialX,
+          y: minY + Math.random() * (maxY - minY),
+          baseY: 0,
+          bobPhase: Math.random() * Math.PI * 2,
+          radius: 7 + Math.random() * 4,
+          speed: 1.35 + Math.random() * 0.45,
+          rgb: orbColors[Math.floor(Math.random() * orbColors.length)],
+          collected: false
+        });
+        lightOrbs[lightOrbs.length - 1].baseY = lightOrbs[lightOrbs.length - 1].y;
+      }
+
+      function spawnBurst(x, y, rgb) {
+        for (let i = 0; i < 14; i++) {
+          const angle = (i / 14) * Math.PI * 2 + Math.random() * 0.3;
+          const speed = 0.7 + Math.random() * 1.8;
+          burstParticles.push({
+            x,
+            y,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed,
+            life: 1,
+            decay: 0.02 + Math.random() * 0.015,
+            size: 2 + Math.random() * 2.2,
+            rgb
+          });
+        }
+      }
+
+      // --- Controls ---
+      function startHold() {
+        isHolding = true;
+        if (!hasInteracted) {
+          hasInteracted = true;
+          hintEl.classList.add('hidden');
+        }
+        initAudio();
+      }
+
+      function endHold() {
+        isHolding = false;
+      }
+
+      canvas.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        startHold();
+      });
+      window.addEventListener('pointerup', endHold);
+      window.addEventListener('pointercancel', endHold);
+
+      window.addEventListener('keydown', (e) => {
+        if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
+          e.preventDefault();
+          startHold();
+        }
+      });
+      window.addEventListener('keyup', (e) => {
+        if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
+          endHold();
+        }
+      });
+
+      soundToggle.addEventListener('click', () => {
+        soundEnabled = !soundEnabled;
+        soundToggle.textContent = soundEnabled ? 'Sound: On' : 'Sound: Off';
+        soundToggle.classList.toggle('active', soundEnabled);
+        soundToggle.setAttribute('aria-pressed', String(soundEnabled));
+        if (soundEnabled) {
+          initAudio();
+          playCollectNote();
+        }
+        updateBreezeAudio();
+      });
+
+      breezeToggle.addEventListener('click', () => {
+        breezeEnabled = !breezeEnabled;
+        breezeToggle.textContent = breezeEnabled ? 'Night Breeze: On' : 'Night Breeze: Off';
+        breezeToggle.classList.toggle('active', breezeEnabled);
+        breezeToggle.setAttribute('aria-pressed', String(breezeEnabled));
+        updateBreezeAudio();
+        triggerHaptic(8);
+      });
+
+      skyBtn.addEventListener('click', () => {
+        skyThemeIdx = (skyThemeIdx + 1) % SKY_THEMES.length;
+        triggerHaptic(12);
+        const theme = SKY_THEMES[skyThemeIdx];
+        spawnBurst(lantern.x, lantern.y, theme.lanternGlow);
+      });
+
+      // --- Rendering Helpers ---
+      function drawSkyAndStars(time, theme) {
+        const grad = ctx.createLinearGradient(0, 0, 0, height);
+        grad.addColorStop(0, theme.top);
+        grad.addColorStop(0.58, theme.mid);
+        grad.addColorStop(1, theme.horizon);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, width, height);
+
+        // Soft glowing moon
+        const moonX = width * 0.78;
+        const moonY = height * 0.2;
+        const moonHalo = ctx.createRadialGradient(moonX, moonY, 10, moonX, moonY, 110);
+        moonHalo.addColorStop(0, 'rgba(255, 245, 224, 0.22)');
+        moonHalo.addColorStop(0.5, 'rgba(255, 235, 200, 0.06)');
+        moonHalo.addColorStop(1, 'rgba(255, 235, 200, 0)');
+        ctx.fillStyle = moonHalo;
+        ctx.beginPath();
+        ctx.arc(moonX, moonY, 110, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = 'rgba(255, 248, 232, 0.85)';
+        ctx.beginPath();
+        ctx.arc(moonX, moonY, 22, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Drifting stars
+        for (const s of stars) {
+          s.x -= s.speed;
+          if (s.x < 0) s.x = width;
+          const alpha = 0.28 + 0.55 * (0.5 + 0.5 * Math.sin(time * 0.002 + s.phase));
+          ctx.fillStyle = `rgba(255, 246, 232, ${alpha.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      function drawParallaxHills(scrollPos, baseHeightRatio, amplitude, wavelength, speedMult, color) {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(0, height);
+
+        const offset = scrollPos * speedMult;
+        for (let x = 0; x <= width + 20; x += 16) {
+          const wx = x + offset;
+          const y =
+            height * baseHeightRatio +
+            Math.sin(wx * wavelength) * amplitude +
+            Math.cos(wx * wavelength * 0.45) * (amplitude * 0.5);
+          ctx.lineTo(x, y);
+        }
+
+        ctx.lineTo(width, height);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      function updateAndDrawOrbs(time) {
+        // Keep 4–5 orbs flowing gently across the sky
+        while (lightOrbs.length < 5) {
+          const rightmost = lightOrbs.reduce((max, o) => Math.max(max, o.x), width * 0.55);
+          spawnOrb(rightmost + 170 + Math.random() * 140);
+        }
+
+        for (let i = lightOrbs.length - 1; i >= 0; i--) {
+          const orb = lightOrbs[i];
+          orb.x -= orb.speed;
+          orb.y = orb.baseY + Math.sin(time * 0.0025 + orb.bobPhase) * 14;
+
+          // Generous magnetic pull when lantern gets close so collecting feels effortless
+          const dx = lantern.x - orb.x;
+          const dy = lantern.y - orb.y;
+          const dist = Math.hypot(dx, dy);
+
+          if (dist < 95) {
+            orb.x += dx * 0.06;
+            orb.y += dy * 0.06;
+            orb.baseY += dy * 0.06;
+          }
+
+          if (dist < 34) {
+            sparksCollected++;
+            lightCounterEl.textContent = `Sparks: ${sparksCollected}`;
+            lantern.boostGlow = 1;
+            playCollectNote();
+            triggerHaptic(12);
+            spawnBurst(orb.x, orb.y, orb.rgb);
+            lightOrbs.splice(i, 1);
+            continue;
+          }
+
+          if (orb.x < -50) {
+            lightOrbs.splice(i, 1);
+            continue;
+          }
+
+          // Draw orb outer halo
+          const halo = ctx.createRadialGradient(orb.x, orb.y, 1, orb.x, orb.y, orb.radius * 3.4);
+          halo.addColorStop(0, `rgba(${orb.rgb}, 0.65)`);
+          halo.addColorStop(0.5, `rgba(${orb.rgb}, 0.18)`);
+          halo.addColorStop(1, `rgba(${orb.rgb}, 0)`);
+          ctx.fillStyle = halo;
+          ctx.beginPath();
+          ctx.arc(orb.x, orb.y, orb.radius * 3.4, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Orb core
+          ctx.fillStyle = 'rgba(255, 252, 244, 0.92)';
+          ctx.beginPath();
+          ctx.arc(orb.x, orb.y, orb.radius * 0.55, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      function updateAndDrawLantern(time, theme) {
+        // Gentle float physics: holding gives smooth upward lift, releasing gives slow feather-light descent
+        const targetAccel = isHolding ? -0.17 : 0.085;
+        lantern.vy += targetAccel;
+        lantern.vy *= 0.94; // High air damping so movement always feels cushioned
+        lantern.vy = Math.max(-3.6, Math.min(2.8, lantern.vy));
+        lantern.y += lantern.vy;
+
+        // Soft upper and lower sky cushions (never hits a harsh wall or "dies")
+        const topBound = 68;
+        const bottomBound = height - 88;
+        if (lantern.y < topBound) {
+          lantern.y = topBound;
+          lantern.vy *= -0.25;
+        } else if (lantern.y > bottomBound) {
+          lantern.y = bottomBound;
+          lantern.vy *= -0.35;
+        }
+
+        lantern.swayPhase += 0.03;
+        const swayAngle = Math.sin(lantern.swayPhase) * 0.05 + lantern.vy * 0.04;
+        lantern.tilt += (swayAngle - lantern.tilt) * 0.12;
+        lantern.boostGlow = Math.max(0, lantern.boostGlow - 0.025);
+
+        // Emit soft ember trail
+        if (Math.random() < (isHolding ? 0.65 : 0.3)) {
+          trailParticles.push({
+            x: lantern.x - 6,
+            y: lantern.y + 12,
+            vx: -1.1 - Math.random() * 0.8,
+            vy: (Math.random() - 0.5) * 0.4 + (isHolding ? 0.5 : 0.1),
+            life: 1,
+            decay: 0.018 + Math.random() * 0.01,
+            size: (isHolding ? 2.6 : 1.8) + Math.random() * 1.4
+          });
+        }
+
+        // Draw trail particles
+        for (let i = trailParticles.length - 1; i >= 0; i--) {
+          const p = trailParticles[i];
+          p.x += p.vx;
+          p.y += p.vy;
+          p.life -= p.decay;
+          if (p.life <= 0) {
+            trailParticles.splice(i, 1);
+            continue;
+          }
+          ctx.fillStyle = `rgba(${theme.lanternGlow}, ${(p.life * 0.48).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Draw lantern aura
+        const glowRadius = 68 + (isHolding ? 16 : 0) + lantern.boostGlow * 26;
+        const aura = ctx.createRadialGradient(
+          lantern.x,
+          lantern.y,
+          4,
+          lantern.x,
+          lantern.y,
+          glowRadius
+        );
+        aura.addColorStop(0, `rgba(${theme.lanternGlow}, 0.52)`);
+        aura.addColorStop(0.45, `rgba(${theme.lanternGlow}, 0.16)`);
+        aura.addColorStop(1, `rgba(${theme.lanternGlow}, 0)`);
+        ctx.fillStyle = aura;
+        ctx.beginPath();
+        ctx.arc(lantern.x, lantern.y, glowRadius, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Draw paper lantern body
+        ctx.save();
+        ctx.translate(lantern.x, lantern.y);
+        ctx.rotate(lantern.tilt);
+
+        // Lantern shade (rounded trapezoid / oval silhouette)
+        const bodyGrad = ctx.createRadialGradient(0, 2, 2, 0, 0, 22);
+        bodyGrad.addColorStop(0, theme.lanternCore);
+        bodyGrad.addColorStop(0.75, theme.lanternMid);
+        bodyGrad.addColorStop(1, `rgba(${theme.lanternGlow}, 0.85)`);
+
+        ctx.fillStyle = bodyGrad;
+        ctx.beginPath();
+        ctx.moveTo(-11, -15);
+        ctx.quadraticCurveTo(-17, 0, -9, 15);
+        ctx.lineTo(9, 15);
+        ctx.quadraticCurveTo(17, 0, 11, -15);
+        ctx.closePath();
+        ctx.fill();
+
+        // Top and bottom dark wooden rims
+        ctx.fillStyle = '#241b24';
+        ctx.fillRect(-10, -17, 20, 3);
+        ctx.fillRect(-8, 15, 16, 3);
+
+        // Delicate hanging tassel
+        ctx.strokeStyle = `rgba(${theme.lanternGlow}, 0.75)`;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(0, 18);
+        ctx.lineTo(Math.sin(time * 0.005) * 3, 27);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      function updateAndDrawBursts() {
+        for (let i = burstParticles.length - 1; i >= 0; i--) {
+          const b = burstParticles[i];
+          b.x += b.vx;
+          b.y += b.vy;
+          b.vx *= 0.96;
+          b.vy *= 0.96;
+          b.life -= b.decay;
+          if (b.life <= 0) {
+            burstParticles.splice(i, 1);
+            continue;
+          }
+          ctx.fillStyle = `rgba(${b.rgb}, ${(b.life * 0.85).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(b.x, b.y, b.size * b.life, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      function updateAndDrawWisps() {
+        if (wisps.length < 4 && Math.random() < 0.02) {
+          wisps.push({
+            x: width + 80,
+            y: height * (0.2 + Math.random() * 0.55),
+            len: 70 + Math.random() * 90,
+            speed: 2.2 + Math.random() * 1.2,
+            alpha: 0.06 + Math.random() * 0.06
+          });
+        }
+        for (let i = wisps.length - 1; i >= 0; i--) {
+          const w = wisps[i];
+          w.x -= w.speed;
+          if (w.x + w.len < 0) {
+            wisps.splice(i, 1);
+            continue;
+          }
+          ctx.strokeStyle = `rgba(255, 245, 232, ${w.alpha})`;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(w.x, w.y);
+          ctx.quadraticCurveTo(w.x + w.len * 0.5, w.y - 6, w.x + w.len, w.y);
+          ctx.stroke();
+        }
+      }
+
+      // --- Main Loop ---
+      let scrollPos = 0;
+
+      function animate(time) {
+        const theme = SKY_THEMES[skyThemeIdx];
+        scrollPos += 1.2;
+
+        drawSkyAndStars(time, theme);
+        updateAndDrawWisps();
+
+        // Three layered silhouettes for depth
+        drawParallaxHills(scrollPos, 0.76, 26, 0.004, 0.35, theme.hillFar);
+        drawParallaxHills(scrollPos, 0.83, 22, 0.006, 0.7, theme.hillMid);
+        drawParallaxHills(scrollPos, 0.90, 16, 0.009, 1.25, theme.hillNear);
+
+        updateAndDrawOrbs(time);
+        updateAndDrawLantern(time, theme);
+        updateAndDrawBursts();
+
+        requestAnimationFrame(animate);
+      }
+
+      // --- Boot ---
+      window.addEventListener('resize', resize);
+      resize();
+      for (let i = 0; i < 4; i++) {
+        spawnOrb(width * (0.45 + i * 0.22));
+      }
+      requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>
